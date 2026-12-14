@@ -25,7 +25,7 @@ def sha256_file(path: str) -> str:
 def main():
     ap = argparse.ArgumentParser(description="Package DirtTownResilientLoader for Nexus Mods and GitHub Releases")
     ap.add_argument("--build-dir", default=os.path.join(ROOT, "build"))
-    ap.add_argument("--version", default="4.1.0")
+    ap.add_argument("--version", default="4.1.1")
     ap.add_argument("--out-dir", default=os.path.join(ROOT, "dist"))
     args = ap.parse_args()
 
