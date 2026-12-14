@@ -1,0 +1,12 @@
+build/
+dist/
+_ref/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.tmp
+*.user
+.vs/
+__pycache__/

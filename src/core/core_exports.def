@@ -1,0 +1,7 @@
+LIBRARY CoreLoader
+EXPORTS
+    CoreLoaderInit
+    ModLoaderApi
+    ModLoaderNoticeBottom
+    ModLoaderVersion
+    ModLoaderMachineDisplay
