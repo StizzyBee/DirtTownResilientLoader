@@ -229,9 +229,9 @@ std::string Stamp(const fs::path& zip) {
 }
 
 // the zip's mods as folders in the cache (unpacked now when it changed): original-case root paths
-bool Unpack(const fs::path& zip, std::vector<fs::path>& roots) {
+bool Unpack(const fs::path& zip, std::vector<fs::path>& roots, const std::wstring& cacheStem = L"") {
     std::error_code ec;
-    std::wstring stem = zip.stem().wstring();
+    std::wstring stem = cacheStem.empty() ? zip.stem().wstring() : cacheStem;
     fs::path dir = g_cache / stem, stampFile = g_cache / (stem + L".stamp");
     const std::string stamp = Stamp(zip), zn = U8(zip.filename());
     // unchanged since it was unpacked: the stamp lists its roots
@@ -496,17 +496,113 @@ std::vector<fs::path> GameModDirs() {                     // every account's mod
     return out;
 }
 
+bool IsSafeModId(const std::string& s) {
+    if (s.empty() || s.size() > 64) return false;
+    for (unsigned char c : s) {
+        if (!isalnum(c) && c != '_' && c != '-') return false;
+    }
+    return true;
+}
+std::string ModIdOf(const fs::path& d) {
+    std::error_code ec;
+    std::string id;
+    if (fs::is_regular_file(d / "mod.toml", ec) && TopKey(d / "mod.toml", "id", id) && IsSafeModId(id)) {
+        return id;
+    }
+    return U8(d.filename());
+}
+bool HasCodeDll(const fs::path& d) {
+    std::error_code ec;
+    for (auto it = fs::directory_iterator(d, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        std::string f = Lower(U8(it->path().filename()));
+        if (it->is_regular_file(ec) && Ends(f, ".dll") && f != "version.dll" && f != "coreloader.dll") return true;
+    }
+    return false;
+}
+bool HasLoaderPayload(const fs::path& d) {
+    std::error_code ec;
+    if (fs::is_directory(d / "override", ec) || fs::is_directory(d / "sites", ec) ||
+        fs::is_directory(d / "official", ec)) return true;
+    if (HasCodeDll(d)) return true;
+    std::string fv;
+    if (fs::is_regular_file(d / "mod.toml", ec) && !TopKey(d / "mod.toml", "format", fv)) return true;
+    return false;
+}
+bool LooksLikeNativeWorkshopItem(const fs::path& d) {
+    std::error_code ec;
+    if (fs::is_regular_file(d / "workshop.toml", ec) || fs::is_regular_file(d / ".workshop.toml", ec) ||
+        fs::is_regular_file(d / "mod.toml", ec)) return true;
+    for (auto it = fs::directory_iterator(d, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        std::string f = Lower(U8(it->path().filename()));
+        if (it->is_regular_file(ec) && Ends(f, ".toml")) return true;
+    }
+    return false;
+}
+void AddLibrarySteamApps(const fs::path& steamApps, std::set<std::string>& seen, std::vector<fs::path>& out) {
+    std::error_code ec;
+    if (!fs::is_directory(steamApps, ec)) return;
+    fs::path can = fs::weakly_canonical(steamApps, ec);
+    std::string key = Lower(U8(can.empty() ? steamApps : can));
+    if (seen.insert(key).second) out.push_back(steamApps);
+}
+void ParseVdfLibraries(const fs::path& vdf, std::set<std::string>& seen, std::vector<fs::path>& out) {
+    FILE* f = _wfopen(vdf.c_str(), L"rb");
+    if (!f) return;
+    std::string t; char b[4096]; size_t r;
+    while ((r = fread(b, 1, sizeof b, f)) > 0) t.append(b, r);
+    fclose(f);
+    size_t pos = 0;
+    while ((pos = t.find("\"path\"", pos)) != std::string::npos) {
+        pos += 6;
+        size_t a = t.find('"', pos); if (a == std::string::npos) break;
+        size_t e = a + 1;
+        std::string raw;
+        while (e < t.size() && t[e] != '"') {
+            if (t[e] == '\\' && e + 1 < t.size()) {
+                if (t[e + 1] == '\\' || t[e + 1] == '"') { raw += t[e + 1]; e += 2; continue; }
+            }
+            raw += t[e++];
+        }
+        if (!raw.empty()) {
+            fs::path lib(Wide(raw));
+            AddLibrarySteamApps(lib / "steamapps", seen, out);
+        }
+        pos = e + 1;
+    }
+}
+std::vector<fs::path> WorkshopContentRoots(const fs::path& game) {
+    std::set<std::string> seen;
+    std::vector<fs::path> apps;
+    fs::path gameApps = game.parent_path().parent_path();
+    AddLibrarySteamApps(gameApps, seen, apps);
+    ParseVdfLibraries(gameApps / "libraryfolders.vdf", seen, apps);
+    ParseVdfLibraries(gameApps.parent_path() / "config" / "libraryfolders.vdf", seen, apps);
+
+    wchar_t steamReg[MAX_PATH] = {};
+    DWORD sz = sizeof(steamReg);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, nullptr, steamReg, &sz) == ERROR_SUCCESS && steamReg[0]) {
+        fs::path sp(steamReg);
+        AddLibrarySteamApps(sp / "steamapps", seen, apps);
+        ParseVdfLibraries(sp / "steamapps" / "libraryfolders.vdf", seen, apps);
+        ParseVdfLibraries(sp / "config" / "libraryfolders.vdf", seen, apps);
+    }
+
+    std::error_code ec;
+    std::vector<fs::path> roots;
+    for (auto& sa : apps) {
+        fs::path wr = sa / "workshop" / "content" / "5275590";
+        if (fs::is_directory(wr, ec)) roots.push_back(wr);
+    }
+    return roots;
+}
+
 // a folder in mods that is not a mod itself, but holds one deeper (unzipped one folder too deep):
 // the outermost folders under it with a mod.toml, override\ or sites\ (official\ copies are skipped)
 bool IsModDir(const fs::path& d) {
     std::error_code ec;
     if (fs::is_regular_file(d / "mod.toml", ec) || fs::is_directory(d / "override", ec) || fs::is_directory(d / "sites", ec) ||
         fs::is_directory(d / "official", ec)) return true;
-    for (auto it = fs::directory_iterator(d, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
-        std::string f = Lower(U8(it->path().filename()));
-        if (it->is_regular_file(ec) && Ends(f, ".dll") && f != "version.dll") return true;
-    }
-    return false;
+    return HasCodeDll(d);
 }
 void NestedMods(const fs::path& d, int depth, std::vector<fs::path>& out) {
     std::error_code ec;
@@ -572,39 +668,102 @@ void Prepare(const fs::path& game, const char* loaderVersion, LogFn log) {
                         g_gameFormat, gameMods.size(), gameMods.size() == 1 ? "" : "s");
     std::error_code ec;
     fs::path root = game / "mods";
-    struct Mod { std::string name, low; fs::path dir; std::string zip; };
+    struct Mod { std::string name, low; fs::path dir; std::string zip, workshopId; bool fromWorkshop = false; };
+    struct WsZip { fs::path zip; std::wstring cacheStem; std::string itemId; };
+    struct WsFolder { std::string itemId; fs::path dir; };
     std::vector<Mod> all;
     std::set<std::string> taken;
     bool scanComplete = true;
     std::vector<fs::path> zips;
+    std::vector<WsZip> wsZips;
+    std::vector<WsFolder> wsFolders;
+    int wsNative = 0;
     // A real top-level folder wins over a duplicate inside another folder,
     // independent of directory iteration order.
     std::vector<fs::path> nested;
     for (auto& e : fs::directory_iterator(root, ec)) {
         if (Parked(e.path())) continue;
         if (e.is_directory()) {
-            std::string nm = U8(e.path().filename());
+            std::string nm = ModIdOf(e.path());
             if (!IsModDir(e.path())) {
                 NestedMods(e.path(), 3, nested);
                 continue;
             }
-            all.push_back({ nm, Lower(nm), e.path(), "" });
+            all.push_back({ nm, Lower(nm), e.path(), "", "", false });
             taken.insert(Lower(nm));
         } else if (e.is_regular_file() && Lower(U8(e.path().extension())) == ".zip") zips.push_back(e.path());
     }
     if (ec) scanComplete = false;
     std::sort(nested.begin(), nested.end());
     for (auto& d : nested) {
-        auto id = U8(d.filename());
+        auto id = ModIdOf(d);
         if (!taken.insert(Lower(id)).second) {
             Log("skip duplicate nested folder %s", U8(d).c_str());
             continue;
         }
-        all.push_back({ id, Lower(id), d, "" });
+        all.push_back({ id, Lower(id), d, "", "", false });
+    }
+    // Discover Steam Workshop items (AppID 5275590) when enabled
+    if (cfg::Features().workshopMods) {
+        std::vector<fs::path> wsRoots = WorkshopContentRoots(game);
+        for (auto& wr : wsRoots) {
+            std::vector<fs::path> itemDirs;
+            std::error_code wec;
+            for (auto& item : fs::directory_iterator(wr, wec)) {
+                if (item.is_directory(wec) && !Parked(item.path())) itemDirs.push_back(item.path());
+            }
+            std::sort(itemDirs.begin(), itemDirs.end());
+            int wsLoaderInRoot = 0, wsNativeInRoot = 0;
+            for (auto& itemDir : itemDirs) {
+                std::string itemId = U8(itemDir.filename());
+                bool hadAnyLoader = false;
+                for (auto& f : fs::directory_iterator(itemDir, wec)) {
+                    if (f.is_regular_file(wec) && Lower(U8(f.path().extension())) == ".zip") {
+                        std::wstring stem = L"ws_" + itemDir.filename().wstring() + L"_" + f.path().stem().wstring();
+                        wsZips.push_back({ f.path(), stem, itemId });
+                        hadAnyLoader = true;
+                    }
+                }
+                if (HasLoaderPayload(itemDir)) {
+                    wsFolders.push_back({ itemId, itemDir });
+                    hadAnyLoader = true;
+                } else {
+                    std::vector<fs::path> wsNested;
+                    NestedMods(itemDir, 3, wsNested);
+                    std::sort(wsNested.begin(), wsNested.end());
+                    for (auto& d : wsNested) {
+                        std::string fv;
+                        if (TopKey(d / "mod.toml", "format", fv) && !HasLoaderPayload(d)) continue;
+                        wsFolders.push_back({ itemId, d });
+                        hadAnyLoader = true;
+                    }
+                }
+                if (hadAnyLoader) {
+                    wsLoaderInRoot++;
+                } else if (LooksLikeNativeWorkshopItem(itemDir)) {
+                    wsNativeInRoot++;
+                    wsNative++;
+                    Log("workshop: item %s is a native Dirt Town Workshop mod (handled by the game)", itemId.c_str());
+                }
+            }
+            if (!itemDirs.empty()) {
+                Log("workshop: scanned %s (%zu item(s): %d loader mod(s), %d native game item(s))",
+                    U8(wr).c_str(), itemDirs.size(), wsLoaderInRoot, wsNativeInRoot);
+            }
+        }
+    }
+    for (auto& wf : wsFolders) {
+        std::string nm = ModIdOf(wf.dir);
+        if (!taken.insert(Lower(nm)).second) {
+            Log("workshop: skipping %s from item %s (already installed locally)", nm.c_str(), wf.itemId.c_str());
+            continue;
+        }
+        all.push_back({ nm, Lower(nm), wf.dir, "", wf.itemId, true });
     }
     // the cache: what is there for zips that are gone (or parked) goes
     std::set<std::wstring> keep;
     for (auto& z : zips) keep.insert(z.stem().wstring());
+    for (auto& wz : wsZips) keep.insert(wz.cacheStem);
     if (scanComplete) for (auto& e : fs::directory_iterator(g_cache, ec)) {
         std::wstring s = e.path().filename().wstring();
         if (Ends(Lower(U8(e.path().filename())), ".stamp")) s = e.path().stem().wstring();
@@ -616,27 +775,44 @@ void Prepare(const fs::path& game, const char* loaderVersion, LogFn log) {
         Log("mods: %s removed from the unpacked copies (its zip is gone)", U8(e.path().filename()).c_str());
     }
     std::sort(zips.begin(), zips.end());
-    if (!zips.empty()) fs::create_directories(g_cache, ec);
+    if (!zips.empty() || !wsZips.empty()) fs::create_directories(g_cache, ec);
     for (auto& z : zips) {
         std::vector<fs::path> roots;
         if (!Unpack(z, roots)) { scanComplete = false; continue; }
         for (auto& r : roots) {
-            std::string nm = r.filename().empty() ? U8(r.parent_path().filename()) : U8(r.filename());
+            std::string nm = ModIdOf(r.filename().empty() ? r.parent_path() : r);
             fs::path d = r.filename().empty() ? r.parent_path() : r;
             if (taken.count(Lower(nm))) {
                 Log("mods: %s: %s is also a folder in mods (or another zip): that one is used, not the zip's", U8(z.filename()).c_str(), nm.c_str());
                 continue;
             }
             taken.insert(Lower(nm));
-            all.push_back({ nm, Lower(nm), d, U8(z.filename()) });
+            all.push_back({ nm, Lower(nm), d, U8(z.filename()), "", false });
         }
     }
+    for (auto& wz : wsZips) {
+        std::vector<fs::path> roots;
+        if (!Unpack(wz.zip, roots, wz.cacheStem)) { scanComplete = false; continue; }
+        for (auto& r : roots) {
+            fs::path d = r.filename().empty() ? r.parent_path() : r;
+            std::string nm = ModIdOf(d);
+            if (taken.count(Lower(nm))) {
+                Log("workshop: skipping %s from item %s (%s) because it is already installed locally",
+                    nm.c_str(), wz.itemId.c_str(), U8(wz.zip.filename()).c_str());
+                continue;
+            }
+            taken.insert(Lower(nm));
+            all.push_back({ nm, Lower(nm), d, U8(wz.zip.filename()), wz.itemId, true });
+        }
+    }
+    (void)wsNative;
     std::sort(all.begin(), all.end(), [](const Mod& a, const Mod& b) { return a.low < b.low; });
     g_dirs.clear(); g_handed = 0;
     std::map<std::string, std::vector<std::string>> dependencies;
     for (auto& m : all) {
         fs::path toml = m.dir / "mod.toml";
-        std::string v, from = m.zip.empty() ? "" : " (from " + m.zip + ")";
+        std::string v, from = m.zip.empty() ? (m.fromWorkshop ? " (from Workshop item " + m.workshopId + ")" : "")
+                                            : (m.fromWorkshop ? " (from Workshop item " + m.workshopId + "/" + m.zip + ")" : " (from " + m.zip + ")");
         bool hasToml = fs::is_regular_file(toml, ec);
         if (hasToml && TopKey(toml, "enabled", v) && Lower(v) == "false") { Log("mod %s%s: enabled = false, not loaded", m.name.c_str(), from.c_str()); continue; }
         if (fs::is_directory(m.dir / "official", ec) && !g_gameMods) {
@@ -648,11 +824,17 @@ void Prepare(const fs::path& game, const char* loaderVersion, LogFn log) {
             continue;
         }
         if (hasToml && TopKey(toml, "format", v)) {
-            bool there = false;                           // also installed where the game reads it: nothing to tell
-            for (auto& t : gameMods) there |= fs::is_regular_file(t / m.dir.filename() / "mod.toml", ec);
-            Log("official: %s belongs in the folder shown on the game's MODS page%s", m.name.c_str(), there ? " (it is there too)" : "");
-            if (!there && g_gameMods) g_misplaced.push_back(m.name + (m.zip.empty() ? "" : " (in " + m.zip + ")"));
-            continue;
+            if (m.fromWorkshop) {
+                bool hybrid = fs::is_directory(m.dir / "override", ec) || fs::is_directory(m.dir / "sites", ec) || HasCodeDll(m.dir);
+                if (!hybrid) continue;
+                Log("workshop: item %s carries both format %s content and loader files", m.workshopId.c_str(), v.c_str());
+            } else {
+                bool there = false;                           // also installed where the game reads it: nothing to tell
+                for (auto& t : gameMods) there |= fs::is_regular_file(t / m.dir.filename() / "mod.toml", ec);
+                Log("official: %s belongs in the folder shown on the game's MODS page%s", m.name.c_str(), there ? " (it is there too)" : "");
+                if (!there && g_gameMods) g_misplaced.push_back(m.name + (m.zip.empty() ? "" : " (in " + m.zip + ")"));
+                continue;
+            }
         }
         if (hasToml) {
             kit::Manifest manifest;
@@ -702,7 +884,7 @@ void Prepare(const fs::path& game, const char* loaderVersion, LogFn log) {
     while (!pending.empty()) {
         auto n = pending.size();
         for (auto it = pending.begin(); it != pending.end();) {
-            auto id = Lower(U8(it->filename()));
+            auto id = Lower(ModIdOf(*it));
             auto& deps = dependencies[id];
             if (std::all_of(deps.begin(), deps.end(), [&](const auto& k){ return ready.count(k); })) {
                 Log("ready %s", id.c_str());
@@ -714,7 +896,7 @@ void Prepare(const fs::path& game, const char* loaderVersion, LogFn log) {
         if (pending.size() == n) break;
     }
     for (auto& d : pending) {
-        auto id = Lower(U8(d.filename()));
+        auto id = Lower(ModIdOf(d));
         for (auto& k : dependencies[id]) if (!ready.count(k))
             Log("skip %s: missing or circular dependency %s", id.c_str(), k.c_str());
     }
@@ -746,9 +928,11 @@ int Count() {
     return n;
 }
 
+std::string ModId(const fs::path& dir) { return ModIdOf(dir); }
+
 fs::path Dir(const std::string& name) {
     std::string l = Lower(name);
-    for (auto& d : g_dirs) if (Lower(U8(d.filename())) == l) return d;
+    for (auto& d : g_dirs) if (Lower(ModIdOf(d)) == l) return d;
     return {};
 }
 

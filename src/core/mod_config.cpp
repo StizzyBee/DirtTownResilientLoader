@@ -51,6 +51,7 @@ std::vector<FileDef> g_files = {
         { "inspector key", "Ctrl+F6", "Inspector shortcut in modder mode." },
         { "hot reload", "false", "Reload compatible plugin DLLs in modder mode. Restart required." },
         { "allow unpinned mods", "true", "Load mods pinned to older game builds when hooks resolve dynamically. Set false for strict version pinning." },
+        { "workshop mods", "true", "Also load loader mods (overrides, sites, DLLs, or official wrappers) from Steam Workshop (AppID 5275590). Native Workshop mods stay handled by Dirt Town. Restart required." },
         { "test mod", "", "Developer only. One folder ID allowed to ignore a game version mismatch. Blank disables testing." },
     } },
 };
@@ -395,6 +396,7 @@ void ReadOptions(const fs::path& game) {
     options.luau = on("extended luau");
     options.developer = on("modder mode");
     options.allowUnpinnedMods = values.count("allow unpinned mods") ? on("allow unpinned mods") : true;
+    options.workshopMods = values.count("workshop mods") ? on("workshop mods") : true;
     if (options.developer) options.testMod = Low(values["test mod"]);
 }
 const Options& Features() { return options; }

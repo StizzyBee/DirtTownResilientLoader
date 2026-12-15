@@ -31,6 +31,8 @@ const char* LoaderVersion();
 std::filesystem::path Dir(const std::string& name);
 // the same as a plain string with the backslash at the end ("" when not installed), for fopen
 std::string DirA(const char* name);
+// identifier of a discovered mod folder (optional top-level mod.toml `id`, otherwise its folder name)
+std::string ModId(const std::filesystem::path& dir);
 // Report skipped packages after early initialization.
 bool NeedsReport();
 // Only clean up profile copies after successful discovery.

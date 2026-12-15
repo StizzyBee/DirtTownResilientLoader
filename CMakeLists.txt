@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-set(LOADER_VERSION "4.1.1" CACHE STRING "Mod loader version")
+set(LOADER_VERSION "4.2.0" CACHE STRING "Mod loader version")
 set(DEFAULT_UPDATE_REPO "StizzyBee/DirtTownResilientLoader" CACHE STRING "Default GitHub owner/repo for auto-updates")
 
 add_compile_definitions(

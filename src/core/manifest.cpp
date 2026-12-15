@@ -297,7 +297,7 @@ std::map<std::string, SpawnerReplacement> g_spawnerReplacements;
 
 bool Skipped(const std::string& rel, bool topLevel) {   // files of a kit mod that are not game files
     std::string l = Lower(rel);
-    if (topLevel && (l == "mod.toml" || l == "readme.txt" || l == "readme.md")) return true;
+    if (topLevel && (l == "mod.toml" || l == "workshop.toml" || l == ".workshop.toml" || l == "readme.txt" || l == "readme.md")) return true;
     if (l.rfind("docs/", 0) == 0) return true;
     if (l.starts_with("loader/") || l.starts_with("official/") || l.starts_with("sites/")) return true;
     if (topLevel && (l.size() > 4 && (l.compare(l.size() - 4, 4, ".dll") == 0 || l.compare(l.size() - 4, 4, ".zip") == 0))) return true;
@@ -351,21 +351,24 @@ void LoadMods(const fs::path& game, std::map<std::string, std::string>& over, Lo
     std::vector<Edit> edits;
     std::map<std::string, std::string> owner;            // rel -> mod that added it
     for (auto& d : dirs) {
-        auto dn = U8(d.filename());
+        auto dn = mods::ModId(d);
         const bool loaderLayout = fs::is_directory(d / "override", ec);
         const auto root = loaderLayout ? d / "override" : d;
         const auto parsed = manifests.find(d);
         if (!loaderLayout && parsed == manifests.end()) continue;
+        const bool skipLooseFiles = !loaderLayout && parsed != manifests.end() && Has(parsed->second.root, "format");
         int nfiles = 0;
-        for (auto it = fs::recursive_directory_iterator(root, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
-            if (!it->is_regular_file()) continue;
-            auto rel = Lower(U8(it->path().lexically_relative(root)));
-            if (!loaderLayout && Skipped(rel, it.depth() == 0)) continue;
-            if (auto o = owner.find(rel); o != owner.end())
-                Log("mod %s: CONFLICT, %s also comes from %s (%s wins)", dn.c_str(), rel.c_str(), o->second.c_str(), dn.c_str());
-            owner[rel] = dn;
-            over[rel] = U8(it->path());
-            nfiles++;
+        if (!skipLooseFiles) {
+            for (auto it = fs::recursive_directory_iterator(root, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (!it->is_regular_file()) continue;
+                auto rel = Lower(U8(it->path().lexically_relative(root)));
+                if (!loaderLayout && Skipped(rel, it.depth() == 0)) continue;
+                if (auto o = owner.find(rel); o != owner.end())
+                    Log("mod %s: CONFLICT, %s also comes from %s (%s wins)", dn.c_str(), rel.c_str(), o->second.c_str(), dn.c_str());
+                owner[rel] = dn;
+                over[rel] = U8(it->path());
+                nfiles++;
+            }
         }
         if (parsed == manifests.end()) {
             Log("mod %s: %d override file(s)", dn.c_str(), nfiles);
@@ -486,7 +489,7 @@ void LoadMods(const fs::path& game, std::map<std::string, std::string>& over, Lo
 
 const std::vector<std::string>& EventMods() { return g_codeMods; }
 std::string ModName(const fs::path& dir) {
-    auto id = U8(dir.filename());
+    auto id = mods::ModId(dir);
     auto it = g_names.find(Lower(id));
     return it == g_names.end() ? id : it->second;
 }

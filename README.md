@@ -8,11 +8,11 @@ A drop-in, update-resilient Windows x64 mod loader for **Dirt Town** (`dirttown.
 - **Dynamic Runtime Hook Resolution:** Uses `.rdata` string anchors, PE `.pdata` function entries, call-graph checks, and instruction decoding instead of hardcoded per-build address tables.
 - **Per-Build Cache:** Caches resolved offsets in `mods\.data\resolver_cache.ini` and supports optional `DirtTownLoader\hooks.json` overrides.
 - **Graceful Per-Feature Degradation:** Installs each hook group (`tick`, `frame`, `draw_item`, `cab_screen`, `camera`, `footer`, `spawner`) independently.
-- **Full Compatibility With Existing Mods:** Implements `ModLoaderApi` (v1-v5), Luau bridge, `mods\` / `.zip` discovery, `mod_configs\*.ini`, data overrides, and Dear ImGui `1.92.9`. Includes `allow unpinned mods = true` in `mod_configs\mod_loader.ini`.
+- **Full Compatibility With Existing Mods & Steam Workshop:** Implements `ModLoaderApi` (v1-v5), Luau bridge, `mods\` / `.zip` discovery, Steam Workshop (`steamapps\workshop\content\5275590`) loader-mod discovery (across Steam libraries, while leaving native format-2 Workshop items to Dirt Town), `mod_configs\*.ini`, data overrides, and Dear ImGui `1.92.9`. Includes `allow unpinned mods = true` and `workshop mods = true` in `mod_configs\mod_loader.ini`.
 - **Two-Stage Auto-Updater & Crash Rollback:** Static `version.dll` proxy + `DirtTownLoader\CoreLoader.dll` with WinHTTP GitHub Releases checks, `sha256sums.txt` verification, opt-out config (`auto_update = false` / `offline_mode = true`), and `.bak` crash rollback.
 
 ## Installation
-1. Download `DirtTownResilientLoader-v4.1.0-nexus.zip` from [Releases](../../releases).
+1. Download `DirtTownResilientLoader-v4.2.0-nexus.zip` from [Releases](../../releases).
 2. Extract `version.dll` and the `DirtTownLoader\` folder next to `dirttown.exe`.
 3. Launch Dirt Town via Steam and check `mods\modloader.log`.
 

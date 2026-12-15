@@ -401,9 +401,9 @@ extern "C" int CoreLoaderInit(const wchar_t* gameDir, const char* proxyNote) {
 
         const auto& opt = cfg::Features();
         const bool runtime = !g_dlls.empty() || opt.spawner || opt.luau || opt.developer;
-        Log("Plan: %zu override paths, %zu native plugins, spawner %s, extended Luau %s, developer tools %s, allow unpinned %s",
+        Log("Plan: %zu override paths, %zu native plugins, spawner %s, extended Luau %s, developer tools %s, allow unpinned %s, workshop %s",
             g_over.size(), g_dlls.size(), opt.spawner ? "on" : "off", opt.luau ? "on" : "off",
-            opt.developer ? "on" : "off", opt.allowUnpinnedMods ? "on" : "off");
+            opt.developer ? "on" : "off", opt.allowUnpinnedMods ? "on" : "off", opt.workshopMods ? "on" : "off");
 
         ml::Init((uint8_t*)GetModuleHandleW(nullptr), Log);
         ml::SetSite(false, 0, 0, 0, 0);

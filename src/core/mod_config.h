@@ -38,7 +38,7 @@ std::string Name(const Hotkey& h, bool all = false);
 std::string Get(const char* file, const char* name);
 // Frozen before discovery. Hotkeys and per-mod settings can still change live.
 struct Options {
-    bool spawner = false, luau = false, developer = false, allowUnpinnedMods = true;
+    bool spawner = false, luau = false, developer = false, allowUnpinnedMods = true, workshopMods = true;
     std::string testMod;
 };
 void ReadOptions(const std::filesystem::path& game);
