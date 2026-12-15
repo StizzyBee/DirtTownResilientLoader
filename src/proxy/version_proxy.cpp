@@ -214,7 +214,8 @@ bool HttpGetUrl(const std::wstring& url, int timeoutMs, std::vector<uint8_t>& ou
     HINTERNET hSession = WinHttpOpen(L"DirtTownResilientLoader/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSession) { err = "WinHttpOpen failed"; return false; }
-    WinHttpSetTimeouts(hSession, timeoutMs, timeoutMs, timeoutMs, timeoutMs + 1500);
+    int recvTimeout = (timeoutMs + 3500 > 5000) ? (timeoutMs + 3500) : 5000;
+    WinHttpSetTimeouts(hSession, timeoutMs, timeoutMs, timeoutMs, recvTimeout);
 
     HINTERNET hConn = WinHttpConnect(hSession, host, uc.nPort, 0);
     if (!hConn) { WinHttpCloseHandle(hSession); err = "connect failed"; return false; }
@@ -229,10 +230,12 @@ bool HttpGetUrl(const std::wstring& url, int timeoutMs, std::vector<uint8_t>& ou
 
     bool ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
               WinHttpReceiveResponse(hReq, nullptr);
+    DWORD lastErr = ok ? 0 : GetLastError();
     DWORD status = 0, sz = sizeof(status);
     if (ok) WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &sz, nullptr);
     if (!ok || status != 200) {
-        err = ok ? ("HTTP " + std::to_string(status)) : "HTTP request timeout/error";
+        err = ok ? ("HTTP " + std::to_string(status))
+                 : (lastErr == ERROR_WINHTTP_TIMEOUT ? "HTTP request timeout" : ("HTTP error " + std::to_string(lastErr)));
         WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession);
         return false;
     }
@@ -443,13 +446,59 @@ void StartupProxy() {
     fs::remove(loaderDir / ".init_pending", ec);
 }
 
+// Run StartupProxy() at the game's PE entry point instead of inside DllMain so WinHTTP
+// is never invoked under the Windows OS loader lock (where WinHttpSendRequest fails with ERROR_INVALID_STATE 5023).
+static uint8_t* g_exeEntry = nullptr;
+static uint8_t  g_exeSaved[14] = {};
+static std::once_flag g_startupOnce;
+
+static uintptr_t WINAPI OnExeEntry(void* a1, void* a2, void* a3, void* a4) {
+    if (g_exeEntry) {
+        DWORD old = 0;
+        if (VirtualProtect(g_exeEntry, sizeof(g_exeSaved), PAGE_EXECUTE_READWRITE, &old)) {
+            memcpy(g_exeEntry, g_exeSaved, sizeof(g_exeSaved));
+            VirtualProtect(g_exeEntry, sizeof(g_exeSaved), old, &old);
+            FlushInstructionCache(GetCurrentProcess(), g_exeEntry, sizeof(g_exeSaved));
+        }
+    }
+    std::call_once(g_startupOnce, StartupProxy);
+    using EntryFn = uintptr_t(WINAPI*)(void*, void*, void*, void*);
+    return g_exeEntry ? ((EntryFn)g_exeEntry)(a1, a2, a3, a4) : 0;
+}
+
+static bool HookExeEntry() {
+    auto* base = (uint8_t*)GetModuleHandleW(nullptr);
+    if (!base) return false;
+    auto* dos = (const IMAGE_DOS_HEADER*)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    auto* nt = (const IMAGE_NT_HEADERS64*)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE || !nt->OptionalHeader.AddressOfEntryPoint) return false;
+
+    uint8_t* entry = base + nt->OptionalHeader.AddressOfEntryPoint;
+    DWORD old = 0;
+    if (!VirtualProtect(entry, sizeof(g_exeSaved), PAGE_EXECUTE_READWRITE, &old)) return false;
+
+    g_exeEntry = entry;
+    memcpy(g_exeSaved, entry, sizeof(g_exeSaved));
+    entry[0] = 0xFF;
+    entry[1] = 0x25;
+    *(uint32_t*)(entry + 2) = 0;
+    uint64_t target = (uint64_t)&OnExeEntry;
+    memcpy(entry + 6, &target, sizeof(target));
+    VirtualProtect(entry, sizeof(g_exeSaved), old, &old);
+    FlushInstructionCache(GetCurrentProcess(), entry, sizeof(g_exeSaved));
+    return true;
+}
+
 }  // namespace
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
     if (why != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(h);
     try {
-        StartupProxy();
+        if (!HookExeEntry()) {
+            std::call_once(g_startupOnce, StartupProxy);
+        }
     } catch (...) {
     }
     return TRUE;
